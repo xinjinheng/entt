@@ -66,4 +66,7 @@ namespace entt {}
 #include "signal/dispatcher.hpp"
 #include "signal/emitter.hpp"
 #include "signal/sigh.hpp"
+#include "distributed/distributed.hpp"
+#include "timeline/timeline.hpp"
+#include "behavior/behavior.hpp"
 // IWYU pragma: end_exports
