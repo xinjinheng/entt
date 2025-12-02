@@ -13,6 +13,7 @@
 #include "../core/iterator.hpp"
 #include "../core/memory.hpp"
 #include "../core/type_info.hpp"
+#include "../core/exception.hpp"
 #include "component.hpp"
 #include "entity.hpp"
 #include "fwd.hpp"
@@ -251,9 +252,17 @@ class basic_storage: public basic_sparse_set<Entity, typename std::allocator_tra
                     payload[curr] = alloc_traits::allocate(allocator, traits_type::page_size);
                 }
             }
-            ENTT_CATCH {
+            ENTT_CATCH(const std::exception &ex) {
                 payload.resize(curr);
-                ENTT_THROW;
+                component_exception comp_ex(ex.what());
+                invoke_exception_handler(comp_ex);
+                ENTT_THROW comp_ex;
+            }
+            ENTT_CATCH(...) {
+                payload.resize(curr);
+                component_exception comp_ex("Unknown exception");
+                invoke_exception_handler(comp_ex);
+                ENTT_THROW comp_ex;
             }
         }
 
@@ -268,9 +277,17 @@ class basic_storage: public basic_sparse_set<Entity, typename std::allocator_tra
             auto *elem = to_address(assure_at_least(static_cast<size_type>(it.index())));
             entt::uninitialized_construct_using_allocator(elem, get_allocator(), std::forward<Args>(args)...);
         }
-        ENTT_CATCH {
+        ENTT_CATCH(const std::exception &ex) {
             base_type::pop(it, it + 1u);
-            ENTT_THROW;
+            component_exception comp_ex(ex.what());
+            invoke_exception_handler(comp_ex);
+            ENTT_THROW comp_ex;
+        }
+        ENTT_CATCH(...) {
+            base_type::pop(it, it + 1u);
+            component_exception comp_ex("Unknown exception");
+            invoke_exception_handler(comp_ex);
+            ENTT_THROW comp_ex;
         }
 
         return it;
@@ -636,17 +653,29 @@ public:
      *
      * @warning
      * Attempting to use an entity that doesn't belong to the storage results in
-     * undefined behavior.
+     * undefined behavior if exceptions are disabled.
      *
      * @param entt A valid identifier.
      * @return The object assigned to the entity.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have the component.
      */
-    [[nodiscard]] const value_type &get(const entity_type entt) const noexcept {
+    [[nodiscard]] const value_type &get(const entity_type entt) const {
+        if(!base_type::valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(!base_type::contains(entt)) {
+            component_not_found_exception ex(entt, base_type::type());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         return element_at(base_type::index(entt));
     }
 
     /*! @copydoc get */
-    [[nodiscard]] value_type &get(const entity_type entt) noexcept {
+    [[nodiscard]] value_type &get(const entity_type entt) {
         return const_cast<value_type &>(std::as_const(*this).get(entt));
     }
 
@@ -669,21 +698,40 @@ public:
      *
      * @warning
      * Attempting to use an entity that already belongs to the storage results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @tparam Args Types of arguments to use to construct the object.
      * @param entt A valid identifier.
      * @param args Parameters to use to construct an object for the entity.
      * @return A reference to the newly created object.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_type_mismatch_exception if the entity already has the component.
+     * @throws memory_allocation_failure_exception if memory allocation fails.
      */
     template<typename... Args>
     value_type &emplace(const entity_type entt, Args &&...args) {
-        if constexpr(std::is_aggregate_v<value_type> && (sizeof...(Args) != 0u || !std::is_default_constructible_v<value_type>)) {
-            const auto it = emplace_element(entt, false, Type{std::forward<Args>(args)...});
-            return element_at(static_cast<size_type>(it.index()));
-        } else {
-            const auto it = emplace_element(entt, false, std::forward<Args>(args)...);
-            return element_at(static_cast<size_type>(it.index()));
+        if(!base_type::valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(base_type::contains(entt)) {
+            component_type_mismatch_exception ex(entt, base_type::type(), base_type::type());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+
+        ENTT_TRY {
+            if constexpr(std::is_aggregate_v<value_type> && (sizeof...(Args) != 0u || !std::is_default_constructible_v<value_type>)) {
+                const auto it = emplace_element(entt, false, Type{std::forward<Args>(args)...});
+                return element_at(static_cast<size_type>(it.index()));
+            } else {
+                const auto it = emplace_element(entt, false, std::forward<Args>(args)...);
+                return element_at(static_cast<size_type>(it.index()));
+            }
+        }
+        ENTT_CATCH {
+            ENTT_THROW memory_allocation_failure_exception(sizeof(Type));
         }
     }
 
@@ -693,9 +741,21 @@ public:
      * @param entt A valid identifier.
      * @param func Valid function objects.
      * @return A reference to the updated instance.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have the component.
      */
     template<typename... Func>
     value_type &patch(const entity_type entt, Func &&...func) {
+        if(!base_type::valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(!base_type::contains(entt)) {
+            component_not_found_exception ex(entt, base_type::type());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         const auto idx = base_type::index(entt);
         auto &elem = element_at(idx);
         (std::forward<Func>(func)(elem), ...);
@@ -880,12 +940,23 @@ public:
      *
      * @warning
      * Attempting to use an entity that doesn't belong to the storage results in
-     * undefined behavior.
+     * undefined behavior if exceptions are disabled.
      *
      * @param entt A valid identifier.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have the component.
      */
-    void get([[maybe_unused]] const entity_type entt) const noexcept {
-        ENTT_ASSERT(base_type::contains(entt), "Invalid entity");
+    void get([[maybe_unused]] const entity_type entt) const {
+        if(!base_type::valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(!base_type::contains(entt)) {
+            component_not_found_exception ex(entt, base_type::type());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
     }
 
     /**
@@ -903,11 +974,23 @@ public:
      *
      * @warning
      * Attempting to use an entity that already belongs to the storage results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @param entt A valid identifier.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_type_mismatch_exception if the entity already has the component.
      */
     void emplace(const entity_type entt) {
+        if(!base_type::valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(base_type::contains(entt)) {
+            component_type_mismatch_exception ex(entt, base_type::type(), base_type::type());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         base_type::try_emplace(entt, false);
     }
 
@@ -916,10 +999,21 @@ public:
      * @tparam Func Types of the function objects to invoke.
      * @param entt A valid identifier.
      * @param func Valid function objects.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have the component.
      */
     template<typename... Func>
     void patch([[maybe_unused]] const entity_type entt, Func &&...func) {
-        ENTT_ASSERT(base_type::contains(entt), "Invalid entity");
+        if(!base_type::valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(!base_type::contains(entt)) {
+            component_not_found_exception ex(entt, base_type::type());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         (std::forward<Func>(func)(), ...);
     }
 

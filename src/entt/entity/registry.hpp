@@ -21,6 +21,7 @@
 #include "../core/type_info.hpp"
 #include "../core/type_traits.hpp"
 #include "../core/utility.hpp"
+#include "../core/exception.hpp"
 #include "entity.hpp"
 #include "fwd.hpp"
 #include "group.hpp"
@@ -596,17 +597,22 @@ public:
      *
      * @warning
      * Attempting to assign an element to an entity that already owns it results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @tparam Type Type of element to create.
      * @tparam Args Types of arguments to use to construct the element.
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return A reference to the newly created element.
+     * @throws invalid_entity_exception if the entity is invalid.
      */
     template<typename Type, typename... Args>
     decltype(auto) emplace(const entity_type entt, Args &&...args) {
-        ENTT_ASSERT(valid(entt), "Invalid entity");
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         return assure<Type>().emplace(entt, std::forward<Args>(args)...);
     }
 
@@ -619,10 +625,19 @@ public:
      * @tparam It Type of input iterator.
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
+     * @throws invalid_entity_exception if any entity in the range is invalid.
      */
     template<typename Type, typename It>
     void insert(It first, It last) {
-        ENTT_ASSERT(std::all_of(first, last, [this](const auto entt) { return valid(entt); }), "Invalid entity");
+        if(!std::all_of(first, last, [this](const auto entt) { return valid(entt); })) {
+            for(auto it = first; it != last; ++it) {
+                if(!valid(*it)) {
+                    invalid_entity_exception ex(*it);
+                    invoke_exception_handler(ex);
+                    ENTT_THROW ex;
+                }
+            }
+        }
         assure<Type>().insert(std::move(first), std::move(last));
     }
 
@@ -636,10 +651,19 @@ public:
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
      * @param value An instance of the element to assign.
+     * @throws invalid_entity_exception if any entity in the range is invalid.
      */
     template<typename Type, typename It>
     void insert(It first, It last, const Type &value) {
-        ENTT_ASSERT(std::all_of(first, last, [this](const auto entt) { return valid(entt); }), "Invalid entity");
+        if(!std::all_of(first, last, [this](const auto entt) { return valid(entt); })) {
+            for(auto it = first; it != last; ++it) {
+                if(!valid(*it)) {
+                    invalid_entity_exception ex(*it);
+                    invoke_exception_handler(ex);
+                    ENTT_THROW ex;
+                }
+            }
+        }
         assure<Type>().insert(std::move(first), std::move(last), value);
     }
 
@@ -654,10 +678,18 @@ public:
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
      * @param from An iterator to the first element of the range of elements.
+     * @throws invalid_entity_exception if any entity in the range is invalid.
      */
-    template<typename Type, typename EIt, typename CIt, typename = std::enable_if_t<std::is_same_v<typename std::iterator_traits<CIt>::value_type, Type>>>
-    void insert(EIt first, EIt last, CIt from) {
-        ENTT_ASSERT(std::all_of(first, last, [this](const auto entt) { return valid(entt); }), "Invalid entity");
+    template<typename Type, typename EIt, typename CIt, typename = std::enable_if_t<std::is_same_v<typename std::iterator_traits<CIt>::value_type, Type>>>    void insert(EIt first, EIt last, CIt from) {
+        if(!std::all_of(first, last, [this](const auto entt) { return valid(entt); })) {
+            for(auto it = first; it != last; ++it) {
+                if(!valid(*it)) {
+                    invalid_entity_exception ex(*it);
+                    invoke_exception_handler(ex);
+                    ENTT_THROW ex;
+                }
+            }
+        }
         assure<Type>().insert(first, last, from);
     }
 
@@ -672,11 +704,16 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return A reference to the newly created element.
+     * @throws invalid_entity_exception if the entity is invalid.
      */
     template<typename Type, typename... Args>
     decltype(auto) emplace_or_replace(const entity_type entt, Args &&...args) {
         auto &cpool = assure<Type>();
-        ENTT_ASSERT(valid(entt), "Invalid entity");
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         return cpool.contains(entt) ? cpool.patch(entt, [&args...](auto &...curr) { ((curr = Type{std::forward<Args>(args)...}), ...); }) : cpool.emplace(entt, std::forward<Args>(args)...);
     }
 
@@ -691,16 +728,28 @@ public:
      *
      * @warning
      * Attempting to patch an element of an entity that doesn't own it results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @tparam Type Type of element to patch.
      * @tparam Func Types of the function objects to invoke.
      * @param entt A valid identifier.
      * @param func Valid function objects.
      * @return A reference to the patched element.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have the component.
      */
     template<typename Type, typename... Func>
     decltype(auto) patch(const entity_type entt, Func &&...func) {
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(!assure<Type>().contains(entt)) {
+            component_not_found_exception ex(entt, type_id<Type>());
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         return assure<Type>().patch(entt, std::forward<Func>(func)...);
     }
 
@@ -711,13 +760,15 @@ public:
      *
      * @warning
      * Attempting to replace an element of an entity that doesn't own it results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @tparam Type Type of element to replace.
      * @tparam Args Types of arguments to use to construct the element.
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return A reference to the element being replaced.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have the component.
      */
     template<typename Type, typename... Args>
     decltype(auto) replace(const entity_type entt, Args &&...args) {
@@ -730,9 +781,15 @@ public:
      * @tparam Other Other types of elements to remove.
      * @param entt A valid identifier.
      * @return The number of elements actually removed.
+     * @throws invalid_entity_exception if the entity is invalid.
      */
     template<typename Type, typename... Other>
     size_type remove(const entity_type entt) {
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         return (assure<Type>().remove(entt) + ... + assure<Other>().remove(entt));
     }
 
@@ -779,14 +836,40 @@ public:
      *
      * @warning
      * Attempting to erase an element from an entity that doesn't own it results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @tparam Type Types of elements to erase.
      * @tparam Other Other types of elements to erase.
      * @param entt A valid identifier.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have any of the components.
      */
     template<typename Type, typename... Other>
     void erase(const entity_type entt) {
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
+        if(!(assure<Type>().contains(entt) && ... && assure<Other>().contains(entt)))) {
+            if constexpr(sizeof...(Other) == 0u) {
+                component_not_found_exception ex(entt, type_id<Type>());
+                invoke_exception_handler(ex);
+                ENTT_THROW ex;
+            } else {
+                if(!assure<Type>().contains(entt)) {
+                    component_not_found_exception ex(entt, type_id<Type>());
+                    invoke_exception_handler(ex);
+                    ENTT_THROW ex;
+                }
+                ((!assure<Other>().contains(entt)) && ([&]() {
+                    component_not_found_exception ex(entt, type_id<Other>());
+                    invoke_exception_handler(ex);
+                    ENTT_THROW ex;
+                    return false;
+                }(), false)), ...;
+            }
+        }
         (assure<Type>().erase(entt), (assure<Other>().erase(entt), ...));
     }
 
@@ -895,16 +978,29 @@ public:
      *
      * @warning
      * Attempting to get an element from an entity that doesn't own it results
-     * in undefined behavior.
+     * in undefined behavior if exceptions are disabled.
      *
      * @tparam Type Types of elements to get.
      * @param entt A valid identifier.
      * @return References to the elements owned by the entity.
+     * @throws invalid_entity_exception if the entity is invalid.
+     * @throws component_not_found_exception if the entity does not have any of the components.
      */
     template<typename... Type>
     [[nodiscard]] decltype(auto) get([[maybe_unused]] const entity_type entt) const {
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         if constexpr(sizeof...(Type) == 1u) {
-            return (assure<std::remove_const_t<Type>>()->get(entt), ...);
+            const auto *cpool = assure<std::remove_const_t<Type>>();
+            if(!cpool || !cpool->contains(entt)) {
+                component_not_found_exception ex(entt, type_id<Type>());
+                invoke_exception_handler(ex);
+                ENTT_THROW ex;
+            }
+            return (cpool->get(entt), ...);
         } else {
             return std::forward_as_tuple(get<Type>(entt)...);
         }
@@ -913,8 +1009,19 @@ public:
     /*! @copydoc get */
     template<typename... Type>
     [[nodiscard]] decltype(auto) get([[maybe_unused]] const entity_type entt) {
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         if constexpr(sizeof...(Type) == 1u) {
-            return (static_cast<storage_for_type<Type> &>(assure<std::remove_const_t<Type>>()).get(entt), ...);
+            auto &cpool = assure<std::remove_const_t<Type>>();
+            if(!cpool.contains(entt)) {
+                component_not_found_exception ex(entt, type_id<Type>());
+                invoke_exception_handler(ex);
+                ENTT_THROW ex;
+            }
+            return (static_cast<storage_for_type<Type> &>(cpool).get(entt), ...);
         } else {
             return std::forward_as_tuple(get<Type>(entt)...);
         }
@@ -934,11 +1041,16 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return Reference to the element owned by the entity.
+     * @throws invalid_entity_exception if the entity is invalid.
      */
     template<typename Type, typename... Args>
     [[nodiscard]] decltype(auto) get_or_emplace(const entity_type entt, Args &&...args) {
         auto &cpool = assure<Type>();
-        ENTT_ASSERT(valid(entt), "Invalid entity");
+        if(!valid(entt)) {
+            invalid_entity_exception ex(entt);
+            invoke_exception_handler(ex);
+            ENTT_THROW ex;
+        }
         return cpool.contains(entt) ? cpool.get(entt) : cpool.emplace(entt, std::forward<Args>(args)...);
     }
 
