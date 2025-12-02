@@ -9,10 +9,17 @@
 #include <utility>
 #include <vector>
 #include "../config/config.h"
+#include "../core/algorithm.hpp"
+#include "../core/any.hpp"
 #include "../core/bit.hpp"
+#include "../core/compressed_pair.hpp"
+#include "../core/exception.hpp"
 #include "../core/iterator.hpp"
+#include "../core/logger.hpp"
 #include "../core/memory.hpp"
 #include "../core/type_info.hpp"
+#include "../core/type_traits.hpp"
+#include "../core/utility.hpp"
 #include "component.hpp"
 #include "entity.hpp"
 #include "fwd.hpp"
@@ -640,14 +647,75 @@ public:
      *
      * @param entt A valid identifier.
      * @return The object assigned to the entity.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws component_not_found_exception if the entity doesn't have the component
      */
-    [[nodiscard]] const value_type &get(const entity_type entt) const noexcept {
-        return element_at(base_type::index(entt));
+    [[nodiscard]] const value_type &get(const entity_type entt) const {
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+
+            if (!contains(entt)) {
+                throw component_not_found_exception{entt, type_id<value_type>()};
+            }
+
+            global_logger.log_component_operation("get", entt, type_id<value_type>());
+            return element_at(base_type::index(entt));
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "get component");
+            ENTT_THROW;
+        }
     }
 
     /*! @copydoc get */
-    [[nodiscard]] value_type &get(const entity_type entt) noexcept {
+    [[nodiscard]] value_type &get(const entity_type entt) {
         return const_cast<value_type &>(std::as_const(*this).get(entt));
+    }
+
+    /**
+     * @brief Returns a pointer to the object assigned to an entity.
+     *
+     * @param entt A valid identifier.
+     * @return A pointer to the object assigned to the entity, or nullptr if the
+     * entity doesn't belong to the storage.
+     * @throws invalid_entity_exception if the entity is invalid
+     */
+    [[nodiscard]] value_type *try_get(const entity_type entt) {
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+
+            if (contains(entt)) {
+                global_logger.log_component_operation("try_get", entt, type_id<value_type>());
+                return &get(entt);
+            }
+
+            return nullptr;
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "try_get component");
+            ENTT_THROW;
+        }
+    }
+
+    /*! @copydoc try_get */
+    [[nodiscard]] const value_type *try_get(const entity_type entt) const {
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+
+            if (contains(entt)) {
+                global_logger.log_component_operation("try_get", entt, type_id<value_type>());
+                return &get(entt);
+            }
+
+            return nullptr;
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "try_get component");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -675,15 +743,32 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to construct an object for the entity.
      * @return A reference to the newly created object.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws component_already_exists_exception if the entity already has the component
+     * @throws memory_allocation_failure_exception if memory allocation fails
      */
     template<typename... Args>
     value_type &emplace(const entity_type entt, Args &&...args) {
-        if constexpr(std::is_aggregate_v<value_type> && (sizeof...(Args) != 0u || !std::is_default_constructible_v<value_type>)) {
-            const auto it = emplace_element(entt, false, Type{std::forward<Args>(args)...});
-            return element_at(static_cast<size_type>(it.index()));
-        } else {
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+
+            if (contains(entt)) {
+                throw component_already_exists_exception{entt, type_id<value_type>()};
+            }
+
             const auto it = emplace_element(entt, false, std::forward<Args>(args)...);
+            
+            if (it == end()) {
+                throw memory_allocation_failure_exception{"emplace component", sizeof(value_type)};
+            }
+
+            global_logger.log_component_operation("emplace", entt, type_id<value_type>());
             return element_at(static_cast<size_type>(it.index()));
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "emplace component");
+            ENTT_THROW;
         }
     }
 
@@ -745,6 +830,35 @@ public:
         }
 
         return begin();
+    }
+
+    /**
+     * @brief Removes an entity from a storage.
+     *
+     * @warning
+     * Attempting to use an entity that doesn't belong to the storage results in
+     * undefined behavior.
+     *
+     * @param entt A valid identifier.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws component_not_found_exception if the entity doesn't have the component
+     */
+    void erase(const entity_type entt) {
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+
+            if (!contains(entt)) {
+                throw component_not_found_exception{entt, type_id<value_type>()};
+            }
+
+            global_logger.log_component_operation("erase", entt, type_id<value_type>());
+            base_type::erase(entt);
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "erase component");
+            ENTT_THROW;
+        }
     }
 
     /**

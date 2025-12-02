@@ -603,11 +603,20 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return A reference to the newly created element.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws memory_allocation_failure_exception if memory allocation fails
      */
     template<typename Type, typename... Args>
     decltype(auto) emplace(const entity_type entt, Args &&...args) {
-        ENTT_ASSERT(valid(entt), "Invalid entity");
-        return assure<Type>().emplace(entt, std::forward<Args>(args)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            return assure<Type>().emplace(entt, std::forward<Args>(args)...);
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "emplace component in registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -675,9 +684,16 @@ public:
      */
     template<typename Type, typename... Args>
     decltype(auto) emplace_or_replace(const entity_type entt, Args &&...args) {
-        auto &cpool = assure<Type>();
-        ENTT_ASSERT(valid(entt), "Invalid entity");
-        return cpool.contains(entt) ? cpool.patch(entt, [&args...](auto &...curr) { ((curr = Type{std::forward<Args>(args)...}), ...); }) : cpool.emplace(entt, std::forward<Args>(args)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            auto &cpool = assure<Type>();
+            return cpool.contains(entt) ? cpool.patch(entt, [&args...](auto &...curr) { ((curr = Type{std::forward<Args>(args)...}), ...); }) : cpool.emplace(entt, std::forward<Args>(args)...);
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "emplace_or_replace component from registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -701,7 +717,15 @@ public:
      */
     template<typename Type, typename... Func>
     decltype(auto) patch(const entity_type entt, Func &&...func) {
-        return assure<Type>().patch(entt, std::forward<Func>(func)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            return assure<Type>().patch(entt, std::forward<Func>(func)...);
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "patch component from registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -721,7 +745,15 @@ public:
      */
     template<typename Type, typename... Args>
     decltype(auto) replace(const entity_type entt, Args &&...args) {
-        return patch<Type>(entt, [&args...](auto &...curr) { ((curr = Type{std::forward<Args>(args)...}), ...); });
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            return patch<Type>(entt, [&args...](auto &...curr) { ((curr = Type{std::forward<Args>(args)...}), ...); });
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "replace component from registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -733,7 +765,15 @@ public:
      */
     template<typename Type, typename... Other>
     size_type remove(const entity_type entt) {
-        return (assure<Type>().remove(entt) + ... + assure<Other>().remove(entt));
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            return (assure<Type>().remove(entt) + ... + assure<Other>().remove(entt));
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "remove component from registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -784,10 +824,21 @@ public:
      * @tparam Type Types of elements to erase.
      * @tparam Other Other types of elements to erase.
      * @param entt A valid identifier.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws component_not_found_exception if the entity doesn't have the component
      */
     template<typename Type, typename... Other>
     void erase(const entity_type entt) {
-        (assure<Type>().erase(entt), (assure<Other>().erase(entt), ...));
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+
+            (assure<Type>().erase(entt), (assure<Other>().erase(entt), ...));
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "erase component from registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -800,25 +851,36 @@ public:
      * @tparam It Type of input iterator.
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
+     * @throws invalid_entity_exception if any entity is invalid
+     * @throws component_not_found_exception if any entity doesn't have the component
      */
     template<typename Type, typename... Other, typename It>
     void erase(It first, It last) {
-        if constexpr(std::is_same_v<It, typename common_type::iterator>) {
-            std::array cpools{static_cast<common_type *>(&assure<Type>()), static_cast<common_type *>(&assure<Other>())...};
+        ENTT_TRY {
+            if constexpr(std::is_same_v<It, typename common_type::iterator>) {
+                std::array cpools{static_cast<common_type *>(&assure<Type>()), static_cast<common_type *>(&assure<Other>())...};
 
-            for(auto from = cpools.begin(), to = cpools.end(); from != to; ++from) {
-                if constexpr(sizeof...(Other) != 0u) {
-                    if((*from)->data() == first.data()) {
-                        std::swap(*from, cpools.back());
+                for(auto from = cpools.begin(), to = cpools.end(); from != to; ++from) {
+                    if constexpr(sizeof...(Other) != 0u) {
+                        if((*from)->data() == first.data()) {
+                            std::swap(*from, cpools.back());
+                        }
                     }
-                }
 
-                (*from)->erase(first, last);
+                    (*from)->erase(first, last);
+                }
+            } else {
+                for(auto cpools = std::forward_as_tuple(assure<Type>(), assure<Other>()...); first != last; ++first) {
+                    const auto entt = *first;
+                    if (entt == null) {
+                        throw invalid_entity_exception{entt};
+                    }
+                    std::apply([entt](auto &...curr) { (curr.erase(entt), ...); }, cpools);
+                }
             }
-        } else {
-            for(auto cpools = std::forward_as_tuple(assure<Type>(), assure<Other>()...); first != last; ++first) {
-                std::apply([entt = *first](auto &...curr) { (curr.erase(entt), ...); }, cpools);
-            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "erase components from registry range");
+            ENTT_THROW;
         }
     }
 
@@ -836,13 +898,23 @@ public:
      * @tparam Func Type of the function object to invoke.
      * @param entt A valid identifier.
      * @param func A valid function object.
+     * @throws invalid_entity_exception if the entity is invalid
      */
     template<typename Func>
     void erase_if(const entity_type entt, Func func) {
-        for(auto [id, cpool]: storage()) {
-            if(cpool.contains(entt) && func(id, std::as_const(cpool))) {
-                cpool.erase(entt);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
             }
+
+            for(auto [id, cpool]: storage()) {
+                if(cpool.contains(entt) && func(id, std::as_const(cpool))) {
+                    cpool.erase(entt);
+                }
+            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "erase_if component from registry");
+            ENTT_THROW;
         }
     }
 
@@ -900,23 +972,41 @@ public:
      * @tparam Type Types of elements to get.
      * @param entt A valid identifier.
      * @return References to the elements owned by the entity.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws component_not_found_exception if the entity doesn't have the component
      */
     template<typename... Type>
     [[nodiscard]] decltype(auto) get([[maybe_unused]] const entity_type entt) const {
-        if constexpr(sizeof...(Type) == 1u) {
-            return (assure<std::remove_const_t<Type>>()->get(entt), ...);
-        } else {
-            return std::forward_as_tuple(get<Type>(entt)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            if constexpr(sizeof...(Type) == 1u) {
+                return (assure<std::remove_const_t<Type>>()->get(entt), ...);
+            } else {
+                return std::forward_as_tuple(get<Type>(entt)...);
+            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "get component from registry");
+            ENTT_THROW;
         }
     }
 
     /*! @copydoc get */
     template<typename... Type>
     [[nodiscard]] decltype(auto) get([[maybe_unused]] const entity_type entt) {
-        if constexpr(sizeof...(Type) == 1u) {
-            return (static_cast<storage_for_type<Type> &>(assure<std::remove_const_t<Type>>()).get(entt), ...);
-        } else {
-            return std::forward_as_tuple(get<Type>(entt)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            if constexpr(sizeof...(Type) == 1u) {
+                return (static_cast<storage_for_type<Type> &>(assure<std::remove_const_t<Type>>()).get(entt), ...);
+            } else {
+                return std::forward_as_tuple(get<Type>(entt)...);
+            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "get component from registry");
+            ENTT_THROW;
         }
     }
 
@@ -934,12 +1024,21 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return Reference to the element owned by the entity.
+     * @throws invalid_entity_exception if the entity is invalid
+     * @throws memory_allocation_failure_exception if memory allocation fails
      */
     template<typename Type, typename... Args>
     [[nodiscard]] decltype(auto) get_or_emplace(const entity_type entt, Args &&...args) {
-        auto &cpool = assure<Type>();
-        ENTT_ASSERT(valid(entt), "Invalid entity");
-        return cpool.contains(entt) ? cpool.get(entt) : cpool.emplace(entt, std::forward<Args>(args)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            auto &cpool = assure<Type>();
+            return cpool.contains(entt) ? cpool.get(entt) : cpool.emplace(entt, std::forward<Args>(args)...);
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "get_or_emplace component from registry");
+            ENTT_THROW;
+        }
     }
 
     /**
@@ -951,24 +1050,41 @@ public:
      * @tparam Type Types of elements to get.
      * @param entt A valid identifier.
      * @return Pointers to the elements owned by the entity.
+     * @throws invalid_entity_exception if the entity is invalid
      */
     template<typename... Type>
     [[nodiscard]] auto try_get([[maybe_unused]] const entity_type entt) const {
-        if constexpr(sizeof...(Type) == 1u) {
-            const auto *cpool = assure<std::remove_const_t<Type>...>();
-            return (cpool && cpool->contains(entt)) ? std::addressof(cpool->get(entt)) : nullptr;
-        } else {
-            return std::make_tuple(try_get<Type>(entt)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            if constexpr(sizeof...(Type) == 1u) {
+                const auto *cpool = assure<std::remove_const_t<Type>...>();
+                return (cpool && cpool->contains(entt)) ? std::addressof(cpool->get(entt)) : nullptr;
+            } else {
+                return std::make_tuple(try_get<Type>(entt)...);
+            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "try_get component from registry");
+            ENTT_THROW;
         }
     }
 
     /*! @copydoc try_get */
     template<typename... Type>
     [[nodiscard]] auto try_get([[maybe_unused]] const entity_type entt) {
-        if constexpr(sizeof...(Type) == 1u) {
-            return (const_cast<Type *>(std::as_const(*this).template try_get<Type>(entt)), ...);
-        } else {
-            return std::make_tuple(try_get<Type>(entt)...);
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            if constexpr(sizeof...(Type) == 1u) {
+                return (const_cast<Type *>(std::as_const(*this).template try_get<Type>(entt)), ...);
+            } else {
+                return std::make_tuple(try_get<Type>(entt)...);
+            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "try_get component from registry");
+            ENTT_THROW;
         }
     }
 
@@ -978,15 +1094,20 @@ public:
      */
     template<typename... Type>
     void clear() {
-        if constexpr(sizeof...(Type) == 0u) {
-            for(size_type pos = pools.size(); pos; --pos) {
-                pools.begin()[static_cast<typename pool_container_type::difference_type>(pos - 1u)].second->clear();
-            }
+        ENTT_TRY {
+            if constexpr(sizeof...(Type) == 0u) {
+                for(size_type pos = pools.size(); pos; --pos) {
+                    pools.begin()[static_cast<typename pool_container_type::difference_type>(pos - 1u)].second->clear();
+                }
 
-            const auto elem = entities.each();
-            entities.erase(elem.begin().base(), elem.end().base());
-        } else {
-            (assure<Type>().clear(), ...);
+                const auto elem = entities.each();
+                entities.erase(elem.begin().base(), elem.end().base());
+            } else {
+                (assure<Type>().clear(), ...);
+            }
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "clear registry or components");
+            ENTT_THROW;
         }
     }
 
@@ -994,9 +1115,18 @@ public:
      * @brief Checks if an entity has elements assigned.
      * @param entt A valid identifier.
      * @return True if the entity has no elements assigned, false otherwise.
+     * @throws invalid_entity_exception if the entity is invalid
      */
     [[nodiscard]] bool orphan(const entity_type entt) const {
-        return std::none_of(pools.cbegin(), pools.cend(), [entt](auto &&curr) { return curr.second->contains(entt); });
+        ENTT_TRY {
+            if (entt == null) {
+                throw invalid_entity_exception{entt};
+            }
+            return std::none_of(pools.cbegin(), pools.cend(), [entt](auto &&curr) { return curr.second->contains(entt); });
+        } ENTT_CATCH {
+            global_logger.log_exception(std::current_exception(), "check if entity is orphan");
+            ENTT_THROW;
+        }
     }
 
     /**
