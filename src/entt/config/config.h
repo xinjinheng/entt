@@ -5,7 +5,12 @@
 
 // NOLINTBEGIN(cppcoreguidelines-macro-usage)
 
-#if defined(__cpp_exceptions) && !defined(ENTT_NOEXCEPTION)
+// ENTT_ENABLE_EXCEPTIONS: Enable exception handling mechanism (default: enabled)
+#ifndef ENTT_ENABLE_EXCEPTIONS
+#    define ENTT_ENABLE_EXCEPTIONS 1
+#endif
+
+#if ENTT_ENABLE_EXCEPTIONS && defined(__cpp_exceptions) && !defined(ENTT_NOEXCEPTION)
 #    define ENTT_CONSTEXPR
 #    define ENTT_THROW throw
 #    define ENTT_TRY try
