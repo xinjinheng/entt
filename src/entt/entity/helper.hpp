@@ -4,6 +4,7 @@
 #include <memory>
 #include <type_traits>
 #include <utility>
+#include "../core/exception.hpp"
 #include "../core/fwd.hpp"
 #include "../core/type_traits.hpp"
 #include "component.hpp"
@@ -198,8 +199,80 @@ struct sigh_helper<Registry, Type> final: sigh_helper<Registry> {
      * @param id Optional name for the underlying storage to use.
      */
     sigh_helper(registry_type &ref, const id_type id = type_hash<Type>::value())
-        : sigh_helper<Registry>{ref},
-          name{id} {}
+        : sigh_helper<registry_type>{ref},
+          identifier{id} {}
+
+    /**
+     * @brief Connects a listener to a signal.
+     * @tparam Candidate Type of listener to connect.
+     * @param candidate A valid listener to connect.
+     * @return A token that can be used to disconnect the listener.
+     */
+    template<typename Candidate>
+    [[nodiscard]] auto connect(Candidate &&candidate) {
+        return registry().template on<Type>(identifier).connect(std::forward<Candidate>(candidate));
+    }
+
+private:
+    id_type identifier;
+};
+
+/**
+ * @brief Checks if an entity is valid and alive.
+ * @tparam Registry Basic registry type.
+ * @param registry A valid reference to a registry.
+ * @param entity The entity to check.
+ * @throws invalid_entity_exception if the entity is invalid or dead.
+ */
+template<typename Registry>
+void check_entity_validity(const Registry &registry, const typename Registry::entity_type entity) {
+    if(!registry.valid(entity)) {
+        throw invalid_entity_exception(entity);
+    }
+}
+
+/**
+ * @brief Checks if an entity has a specific component.
+ * @tparam Component Type of component to check.
+ * @tparam Registry Basic registry type.
+ * @param registry A valid reference to a registry.
+ * @param entity The entity to check.
+ * @throws component_not_found_exception if the entity does not have the component.
+ */
+template<typename Component, typename Registry>
+void check_component_existence(const Registry &registry, const typename Registry::entity_type entity) {
+    if(!registry.template has<Component>(entity)) {
+        throw component_not_found_exception(entity, type_id<Component>());
+    }
+}
+
+/**
+ * @brief Checks if a component type matches the expected type.
+ * @tparam Expected Expected component type.
+ * @tparam Actual Actual component type.
+ * @tparam Registry Basic registry type.
+ * @param registry A valid reference to a registry.
+ * @param entity The entity to check.
+ * @throws component_type_mismatch_exception if the component types do not match.
+ */
+template<typename Expected, typename Actual, typename Registry>
+void check_component_type_match(const Registry &registry, const typename Registry::entity_type entity) {
+    static_assert(std::is_same_v<Expected, Actual>, "Component types do not match");
+    (void)registry;
+    (void)entity;
+}
+
+/**
+      * @brief Checks if a memory allocation was successful.
+      * @param ptr The pointer returned by the allocation.
+      * @param size The size of the memory block that was allocated.
+      * @throws memory_allocation_failure_exception if the allocation failed.
+      */
+     inline void check_memory_allocation(const void *ptr, const std::size_t size) {
+         if(!ptr) {
+             throw memory_allocation_failure_exception(size);
+         }
+     }
 
     /**
      * @brief Forwards the call to `on_construct` on the underlying storage.

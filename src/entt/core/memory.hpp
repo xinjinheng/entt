@@ -118,9 +118,17 @@ ENTT_CONSTEXPR auto allocate_unique(Allocator &allocator, Args &&...args) {
     ENTT_TRY {
         alloc_traits::construct(alloc, to_address(ptr), std::forward<Args>(args)...);
     }
-    ENTT_CATCH {
+    ENTT_CATCH(const std::exception &ex) {
         alloc_traits::deallocate(alloc, ptr, 1u);
-        ENTT_THROW;
+        component_exception comp_ex(ex.what());
+        invoke_exception_handler(comp_ex);
+        ENTT_THROW comp_ex;
+    }
+    ENTT_CATCH(...) {
+        alloc_traits::deallocate(alloc, ptr, 1u);
+        component_exception comp_ex("Unknown exception");
+        invoke_exception_handler(comp_ex);
+        ENTT_THROW comp_ex;
     }
 
     return std::unique_ptr<Type, allocation_deleter<allocator_type>>{ptr, alloc};
