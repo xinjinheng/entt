@@ -15,8 +15,10 @@
 #include "../container/dense_map.hpp"
 #include "../core/algorithm.hpp"
 #include "../core/any.hpp"
+#include "../core/exception.hpp"
 #include "../core/fwd.hpp"
 #include "../core/iterator.hpp"
+#include "../core/logger.hpp"
 #include "../core/memory.hpp"
 #include "../core/type_info.hpp"
 #include "../core/type_traits.hpp"
@@ -603,10 +605,19 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return A reference to the newly created element.
+     * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename... Args>
     decltype(auto) emplace(const entity_type entt, Args &&...args) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(!valid(entt)) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
         ENTT_ASSERT(valid(entt), "Invalid entity");
+#endif
         return assure<Type>().emplace(entt, std::forward<Args>(args)...);
     }
 
@@ -619,10 +630,22 @@ public:
      * @tparam It Type of input iterator.
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
+     * @throws invalid_entity_exception If any entity in the range is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename It>
     void insert(It first, It last) {
-        ENTT_ASSERT(std::all_of(first, last, [this](const auto entt) { return valid(entt); }), "Invalid entity");
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        const auto invalid_entt = std::find_if(first, last, [this](const auto entt) { return !valid(entt); });
+        if(invalid_entt != last) {
+            const std::string msg = fmt::format("Invalid entity in range: {}", *invalid_entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
+        for(auto it = first; it != last; ++it) {
+            ENTT_ASSERT(valid(*it), "Invalid entity in range");
+        }
+#endif
         assure<Type>().insert(std::move(first), std::move(last));
     }
 
@@ -636,10 +659,22 @@ public:
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
      * @param value An instance of the element to assign.
+     * @throws invalid_entity_exception If any entity in the range is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename It>
     void insert(It first, It last, const Type &value) {
-        ENTT_ASSERT(std::all_of(first, last, [this](const auto entt) { return valid(entt); }), "Invalid entity");
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        const auto invalid_entt = std::find_if(first, last, [this](const auto entt) { return !valid(entt); });
+        if(invalid_entt != last) {
+            const std::string msg = fmt::format("Invalid entity in range: {}", *invalid_entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
+        for(auto it = first; it != last; ++it) {
+            ENTT_ASSERT(valid(*it), "Invalid entity in range");
+        }
+#endif
         assure<Type>().insert(std::move(first), std::move(last), value);
     }
 
@@ -654,10 +689,22 @@ public:
      * @param first An iterator to the first element of the range of entities.
      * @param last An iterator past the last element of the range of entities.
      * @param from An iterator to the first element of the range of elements.
+     * @throws invalid_entity_exception If any entity in the range is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename EIt, typename CIt, typename = std::enable_if_t<std::is_same_v<typename std::iterator_traits<CIt>::value_type, Type>>>
     void insert(EIt first, EIt last, CIt from) {
-        ENTT_ASSERT(std::all_of(first, last, [this](const auto entt) { return valid(entt); }), "Invalid entity");
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        const auto invalid_entt = std::find_if(first, last, [this](const auto entt) { return !valid(entt); });
+        if(invalid_entt != last) {
+            const std::string msg = fmt::format("Invalid entity in range: {}", *invalid_entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
+        for(auto it = first; it != last; ++it) {
+            ENTT_ASSERT(valid(*it), "Invalid entity in range");
+        }
+#endif
         assure<Type>().insert(first, last, from);
     }
 
@@ -672,11 +719,20 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return A reference to the newly created element.
+     * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename... Args>
     decltype(auto) emplace_or_replace(const entity_type entt, Args &&...args) {
         auto &cpool = assure<Type>();
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(!valid(entt)) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
         ENTT_ASSERT(valid(entt), "Invalid entity");
+#endif
         return cpool.contains(entt) ? cpool.patch(entt, [&args...](auto &...curr) { ((curr = Type{std::forward<Args>(args)...}), ...); }) : cpool.emplace(entt, std::forward<Args>(args)...);
     }
 
@@ -698,9 +754,20 @@ public:
      * @param entt A valid identifier.
      * @param func Valid function objects.
      * @return A reference to the patched element.
+     * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename... Func>
     decltype(auto) patch(const entity_type entt, Func &&...func) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(!valid(entt)) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
+        ENTT_ASSERT(valid(entt), "Invalid entity");
+#endif
         return assure<Type>().patch(entt, std::forward<Func>(func)...);
     }
 
@@ -900,9 +967,20 @@ public:
      * @tparam Type Types of elements to get.
      * @param entt A valid identifier.
      * @return References to the elements owned by the entity.
+     * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename... Type>
     [[nodiscard]] decltype(auto) get([[maybe_unused]] const entity_type entt) const {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(!valid(entt)) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
+        ENTT_ASSERT(valid(entt), "Invalid entity");
+#endif
         if constexpr(sizeof...(Type) == 1u) {
             return (assure<std::remove_const_t<Type>>()->get(entt), ...);
         } else {
@@ -913,6 +991,15 @@ public:
     /*! @copydoc get */
     template<typename... Type>
     [[nodiscard]] decltype(auto) get([[maybe_unused]] const entity_type entt) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(!valid(entt)) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
+        ENTT_ASSERT(valid(entt), "Invalid entity");
+#endif
         if constexpr(sizeof...(Type) == 1u) {
             return (static_cast<storage_for_type<Type> &>(assure<std::remove_const_t<Type>>()).get(entt), ...);
         } else {
@@ -934,11 +1021,20 @@ public:
      * @param entt A valid identifier.
      * @param args Parameters to use to initialize the element.
      * @return Reference to the element owned by the entity.
+     * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename Type, typename... Args>
     [[nodiscard]] decltype(auto) get_or_emplace(const entity_type entt, Args &&...args) {
         auto &cpool = assure<Type>();
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(!valid(entt)) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            throw invalid_entity_exception{msg};
+        }
+#else
         ENTT_ASSERT(valid(entt), "Invalid entity");
+#endif
         return cpool.contains(entt) ? cpool.get(entt) : cpool.emplace(entt, std::forward<Args>(args)...);
     }
 

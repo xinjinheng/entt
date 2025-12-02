@@ -4,7 +4,9 @@
 #include <memory>
 #include <type_traits>
 #include <utility>
+#include "../core/exception.hpp"
 #include "../core/fwd.hpp"
+#include "../core/logger.hpp"
 #include "../core/type_traits.hpp"
 #include "component.hpp"
 #include "fwd.hpp"
@@ -250,6 +252,62 @@ private:
  */
 template<typename Registry>
 sigh_helper(Registry &) -> sigh_helper<Registry>;
+
+/**
+ * @brief Validates that an entity is valid and exists in the registry.
+ * @tparam Registry Basic registry type.
+ * @param reg A valid reference to a registry.
+ * @param entt Entity to validate.
+ * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+ */
+template<typename Registry>
+void validate_entity(const Registry &reg, const typename Registry::entity_type entt) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+    if(!reg.valid(entt)) {
+        const std::string msg = fmt::format("Invalid entity: {}", entt);
+        entt::global_logger().log(entt::log_level::ERROR, msg);
+        throw invalid_entity_exception{msg};
+    }
+#else
+    ENTT_ASSERT(reg.valid(entt), "Invalid entity");
+#endif
+}
+
+/**
+ * @brief Validates that an entity has the requested component.
+ * @tparam Type Type of component to check.
+ * @tparam Registry Basic registry type.
+ * @param reg A valid reference to a registry.
+ * @param entt Entity to validate.
+ * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+ */
+template<typename Type, typename Registry>
+void validate_component(const Registry &reg, const typename Registry::entity_type entt) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+    if(!reg.template all_of<Type>(entt)) {
+        const std::string msg = fmt::format("Entity {} does not have component {}", entt, type_id<Type>().name());
+        entt::global_logger().log(entt::log_level::ERROR, msg);
+        throw component_not_found_exception{msg};
+    }
+#else
+    ENTT_ASSERT(reg.template all_of<Type>(entt), "Entity does not have requested component");
+#endif
+}
+
+/**
+ * @brief Validates that an entity is valid and has the requested component.
+ * @tparam Type Type of component to check.
+ * @tparam Registry Basic registry type.
+ * @param reg A valid reference to a registry.
+ * @param entt Entity to validate.
+ * @throws invalid_entity_exception If the entity is not valid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+ * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+ */
+template<typename Type, typename Registry>
+void validate_entity_and_component(const Registry &reg, const typename Registry::entity_type entt) {
+    validate_entity(reg, entt);
+    validate_component<Type>(reg, entt);
+}
 
 } // namespace entt
 

@@ -10,8 +10,10 @@
 #include <vector>
 #include "../config/config.h"
 #include "../core/bit.hpp"
+#include "../core/exception.hpp"
 #include "../core/iterator.hpp"
 #include "../core/memory.hpp"
+#include "../core/logger.hpp"
 #include "../core/type_info.hpp"
 #include "component.hpp"
 #include "entity.hpp"
@@ -636,17 +638,36 @@ public:
      *
      * @warning
      * Attempting to use an entity that doesn't belong to the storage results in
-     * undefined behavior.
+     * assertions when exceptions are disabled and undefined behavior otherwise.
      *
      * @param entt A valid identifier.
      * @return The object assigned to the entity.
+     * @throws invalid_entity_exception If the entity is null or invalid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
-    [[nodiscard]] const value_type &get(const entity_type entt) const noexcept {
+    [[nodiscard]] const value_type &get(const entity_type entt) const {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(entt == null) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(invalid_entity_exception{msg});
+        }
+
+        if(!base_type::contains(entt)) {
+            const std::string msg = fmt::format("Entity {} does not have component {}", entt, type_id<element_type>().name());
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(component_not_found_exception{msg});
+        }
+#else
+        ENTT_ASSERT(entt != null, "Invalid entity");
+        ENTT_ASSERT(base_type::contains(entt), "Entity does not have requested component");
+#endif
+
         return element_at(base_type::index(entt));
     }
 
     /*! @copydoc get */
-    [[nodiscard]] value_type &get(const entity_type entt) noexcept {
+    [[nodiscard]] value_type &get(const entity_type entt) {
         return const_cast<value_type &>(std::as_const(*this).get(entt));
     }
 
@@ -669,21 +690,45 @@ public:
      *
      * @warning
      * Attempting to use an entity that already belongs to the storage results
-     * in undefined behavior.
+     * in undefined behavior when exceptions are disabled.
      *
      * @tparam Args Types of arguments to use to construct the object.
      * @param entt A valid identifier.
      * @param args Parameters to use to construct an object for the entity.
      * @return A reference to the newly created object.
+     * @throws invalid_entity_exception If the entity is null or invalid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity already has the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws memory_allocation_failure_exception If memory allocation fails (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename... Args>
     value_type &emplace(const entity_type entt, Args &&...args) {
-        if constexpr(std::is_aggregate_v<value_type> && (sizeof...(Args) != 0u || !std::is_default_constructible_v<value_type>)) {
-            const auto it = emplace_element(entt, false, Type{std::forward<Args>(args)...});
-            return element_at(static_cast<size_type>(it.index()));
-        } else {
-            const auto it = emplace_element(entt, false, std::forward<Args>(args)...);
-            return element_at(static_cast<size_type>(it.index()));
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(entt == null) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(invalid_entity_exception{msg});
+        }
+
+        if(base_type::contains(entt)) {
+            const std::string msg = fmt::format("Entity {} already has component {}", entt, type_id<element_type>().name());
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(component_not_found_exception{msg});
+        }
+#else
+        ENTT_ASSERT(entt != null, "Invalid entity");
+        ENTT_ASSERT(!base_type::contains(entt), "Entity already has requested component");
+#endif
+
+        ENTT_TRY {
+            if constexpr(std::is_aggregate_v<value_type> && (sizeof...(Args) != 0u || !std::is_default_constructible_v<value_type>)) {
+                const auto it = emplace_element(entt, false, Type{std::forward<Args>(args)...});
+                return element_at(static_cast<size_type>(it.index()));
+            } else {
+                const auto it = emplace_element(entt, false, std::forward<Args>(args)...);
+                return element_at(static_cast<size_type>(it.index()));
+            }
+        } ENTT_CATCH(const std::bad_alloc &) {
+            ENTT_THROW(memory_allocation_failure_exception{"Failed to allocate memory for component " + std::string{type_id<element_type>().name()}});
         }
     }
 
@@ -693,9 +738,28 @@ public:
      * @param entt A valid identifier.
      * @param func Valid function objects.
      * @return A reference to the updated instance.
+     * @throws invalid_entity_exception If the entity is null or invalid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename... Func>
     value_type &patch(const entity_type entt, Func &&...func) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(entt == null) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(invalid_entity_exception{msg});
+        }
+
+        if(!base_type::contains(entt)) {
+            const std::string msg = fmt::format("Entity {} does not have component {}", entt, type_id<element_type>().name());
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(component_not_found_exception{msg});
+        }
+#else
+        ENTT_ASSERT(entt != null, "Invalid entity");
+        ENTT_ASSERT(base_type::contains(entt), "Entity does not have requested component");
+#endif
+
         const auto idx = base_type::index(entt);
         auto &elem = element_at(idx);
         (std::forward<Func>(func)(elem), ...);
@@ -880,12 +944,29 @@ public:
      *
      * @warning
      * Attempting to use an entity that doesn't belong to the storage results in
-     * undefined behavior.
+     * assertions when exceptions are disabled and undefined behavior otherwise.
      *
      * @param entt A valid identifier.
+     * @throws invalid_entity_exception If the entity is null or invalid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
-    void get([[maybe_unused]] const entity_type entt) const noexcept {
-        ENTT_ASSERT(base_type::contains(entt), "Invalid entity");
+    void get([[maybe_unused]] const entity_type entt) const {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(entt == null) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(invalid_entity_exception{msg});
+        }
+
+        if(!base_type::contains(entt)) {
+            const std::string msg = fmt::format("Entity {} does not have component {}", entt, type_id<element_type>().name());
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(component_not_found_exception{msg});
+        }
+#else
+        ENTT_ASSERT(entt != null, "Invalid entity");
+        ENTT_ASSERT(base_type::contains(entt), "Entity does not have requested component");
+#endif
     }
 
     /**
@@ -903,11 +984,30 @@ public:
      *
      * @warning
      * Attempting to use an entity that already belongs to the storage results
-     * in undefined behavior.
+     * in assertions when exceptions are disabled and undefined behavior otherwise.
      *
      * @param entt A valid identifier.
+     * @throws invalid_entity_exception If the entity is null or invalid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity already has the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     void emplace(const entity_type entt) {
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(entt == null) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(invalid_entity_exception{msg});
+        }
+
+        if(base_type::contains(entt)) {
+            const std::string msg = fmt::format("Entity {} already has component {}", entt, type_id<element_type>().name());
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(component_not_found_exception{msg});
+        }
+#else
+        ENTT_ASSERT(entt != null, "Invalid entity");
+        ENTT_ASSERT(!base_type::contains(entt), "Entity already has requested component");
+#endif
+
         base_type::try_emplace(entt, false);
     }
 
@@ -916,10 +1016,28 @@ public:
      * @tparam Func Types of the function objects to invoke.
      * @param entt A valid identifier.
      * @param func Valid function objects.
+     * @throws invalid_entity_exception If the entity is null or invalid (only when ENTT_ENABLE_EXCEPTIONS is enabled).
+     * @throws component_not_found_exception If the entity does not have the requested component (only when ENTT_ENABLE_EXCEPTIONS is enabled).
      */
     template<typename... Func>
     void patch([[maybe_unused]] const entity_type entt, Func &&...func) {
-        ENTT_ASSERT(base_type::contains(entt), "Invalid entity");
+#ifdef ENTT_ENABLE_EXCEPTIONS
+        if(entt == null) {
+            const std::string msg = fmt::format("Invalid entity: {}", entt);
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(invalid_entity_exception{msg});
+        }
+
+        if(!base_type::contains(entt)) {
+            const std::string msg = fmt::format("Entity {} does not have component {}", entt, type_id<element_type>().name());
+            entt::global_logger().log(entt::log_level::ERROR, msg);
+            ENTT_THROW(component_not_found_exception{msg});
+        }
+#else
+        ENTT_ASSERT(entt != null, "Invalid entity");
+        ENTT_ASSERT(base_type::contains(entt), "Entity does not have requested component");
+#endif
+
         (std::forward<Func>(func)(), ...);
     }
 
